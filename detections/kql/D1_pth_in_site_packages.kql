@@ -1,0 +1,46 @@
+// ===========================================================================
+// D1 · Python startup hook (.pth) written into site-packages
+// ===========================================================================
+// Operation IRONSPINE (PW-2026-IS01) · report section 09
+// ATT&CK      : T1546.018 Event Triggered Execution: Python Startup Hooks
+// Severity    : High
+// Source      : DeviceFileEvents_CL
+// Threshold   : 1 event
+// Hunt query  : A-16 (as tested), A-50 (production refinement, tested)
+// Status      : Validated on the incident data. 1 hit, litellm_init.pth at
+//               14:15:26 on nb-cicd01, 0 false positives. With the allow-list
+//               applied (A-50) still 1 hit and 0 false positives.
+//
+// Why it matters: this fired 7 minutes 23 seconds before the backdoor first
+// ran, and 11 minutes before the poisoned image reached production. It is the
+// earliest point at which a pipeline gate could have blocked the release
+// before any credential was read.
+//
+// PRODUCTION CHANGES vs the query as tested:
+//   - the RunId == "is-214-20261024" hunt filter is REMOVED
+//   - the fixed Oct 2026 time window is REMOVED (Sentinel supplies the window)
+//   - the setuptools allow-list from A-50 is applied
+//
+// Table names are the hunt's own. Map DeviceFileEvents_CL onto your estate's
+// file-event table before use. See detections/README.md.
+// ===========================================================================
+
+DeviceFileEvents_CL
+| where FileName endswith ".pth"
+| where FolderPath has "site-packages"
+// Allow-list: .pth files that setuptools, pip and virtualenv ship as standard.
+// Verified against the incident data in A-50: the backdoor's file still fires.
+| where FileName !in~ (
+    "distutils-precedence.pth",
+    "easy-install.pth",
+    "_virtualenv.pth"
+  )
+| project
+    Timestamp,
+    DeviceName,
+    FileName,
+    FolderPath,
+    ActionType,
+    InitiatingProcessFileName,
+    InitiatingProcessId
+| sort by Timestamp asc

@@ -1,0 +1,95 @@
+name: validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Lint rules and check disclosure hygiene
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install tooling
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install yamllint PyYAML pypdf
+
+      # ---------------------------------------------------------------
+      # Disclosure hygiene. These two run first: if the wrong edition of
+      # the report or a live indicator has been committed, nothing else
+      # matters.
+      # ---------------------------------------------------------------
+      - name: No restricted TLP material
+        run: python .github/scripts/check_tlp.py
+
+      - name: All external indicators defanged
+        run: python .github/scripts/check_defang.py
+
+      # ---------------------------------------------------------------
+      # Detection content
+      # ---------------------------------------------------------------
+      - name: Lint YAML
+        run: yamllint -c .yamllint detections/ .github/
+
+      - name: Check Sentinel analytics rules
+        run: python .github/scripts/check_sentinel_yaml.py
+
+      - name: Validate ARM template
+        run: python .github/scripts/validate_arm.py
+
+      - name: Check PowerShell parses
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path ./detections/deploy.ps1),
+            [ref]$null,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+          Write-Host 'deploy.ps1 parses cleanly.'
+
+      - name: Check every referenced file exists
+        run: |
+          set -e
+          missing=0
+          for f in \
+            "report/IRONSPINE_IR_Report_JennaFrank_v2.7_TLP-CLEAR.pdf" \
+            "hunt-queries/IRONSPINE_Appendix_A_queries.kql" \
+            "detections/README.md" \
+            "detections/deploy.ps1" \
+            "detections/arm/ironspine-analytics-rules.json" \
+            "iocs/iocs.csv" \
+            "attack/attack-mapping.md" \
+            "assets/ironspine-hero.svg" \
+            "assets/ironspine-card.svg" \
+            "LICENSE"
+          do
+            if [ ! -f "$f" ]; then
+              echo "missing: $f"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Referenced files are missing."
+            exit 1
+          fi
+          echo "All referenced files present."

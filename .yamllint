@@ -1,0 +1,16 @@
+# Sentinel analytics rules carry long embedded KQL, so line length is advisory
+# and the document start marker is not required by the Azure-Sentinel repo format.
+extends: default
+
+rules:
+  line-length:
+    max: 200
+    level: warning
+  document-start: disable
+  truthy:
+    check-keys: false
+  comments:
+    min-spaces-from-content: 1
+  indentation:
+    spaces: 2
+    indent-sequences: true

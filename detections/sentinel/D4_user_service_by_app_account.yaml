@@ -1,0 +1,96 @@
+id: d0ba6560-d735-50ca-ba1c-35ea99395111
+name: IRONSPINE D4 - User-level systemd service created by an application account
+description: |
+  Detects a user-level systemd service being enabled or its unit file being written under
+  .config/systemd/user. In Operation IRONSPINE the backdoor installed itself as sysmon.service,
+  named after a legitimate Microsoft monitoring tool and placed in the account's home directory
+  where system-wide service checks do not look. It restarts with the user session, which is why
+  containment must isolate the host before rotating credentials. Validated against the incident
+  data: 1 hit on the process arm and 1 on the file arm, 0 false positives. User services should
+  not occur on servers at all.
+severity: High
+status: Available
+requiredDataConnectors:
+  - connectorId: CustomLogsAma
+    dataTypes:
+      - DeviceProcessEvents_CL
+      - DeviceFileEvents_CL
+queryFrequency: PT1H
+queryPeriod: PT1H
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Persistence
+  - DefenseEvasion
+relevantTechniques:
+  - T1543.002
+  - T1036.005
+query: |
+  // ===========================================================================
+  // D4 · User-level systemd service created by an application account
+  // ===========================================================================
+  // Operation IRONSPINE (PW-2026-IS01) · report section 09
+  // ATT&CK      : T1543.002 Create or Modify System Process: Systemd Service
+  // Severity    : High
+  // Source      : DeviceProcessEvents_CL, DeviceFileEvents_CL
+  // Threshold   : 1 process
+  // Hunt query  : A-16 (as tested), A-49 (production refinement, tested)
+  // Status      : Validated on the incident data. 1 hit, app_svc at 14:27:06 on
+  //               nb-app01, 0 false positives. The file-creation arm (A-49)
+  //               returned 1 hit, sysmon.service written by python3 on nb-app01,
+  //               0 false positives.
+  //
+  // The backdoor installed itself as ~/.config/systemd/user/sysmon.service,
+  // named after a legitimate Microsoft monitoring tool and living in the user's
+  // home directory, where system-wide service checks do not look. It restarts
+  // with the user session, which is why containment has to isolate before
+  // rotating credentials.
+  //
+  // PRODUCTION CHANGES vs the query as tested:
+  //   - the RunId == "is-214-20261024" hunt filter is REMOVED
+  //   - the fixed Oct 2026 time window is REMOVED
+  //   - the A-49 file-creation arm is unioned in, so the rule catches the unit
+  //     file being written as well as systemctl being invoked
+  //
+  // Table names are the hunt's own. See detections/README.md.
+  // ===========================================================================
+
+  let ServiceInvocation = DeviceProcessEvents_CL
+      | where ProcessCommandLine has "systemctl --user"
+      | project
+          Timestamp,
+          DeviceName,
+          AccountName,
+          ProcessId,
+          InitiatingProcessId,
+          InitiatingProcessFileName,
+          Evidence = ProcessCommandLine,
+          Arm = "process: systemctl --user";
+  let UnitFileWritten = DeviceFileEvents_CL
+      | where FolderPath has ".config/systemd/user"
+      | project
+          Timestamp,
+          DeviceName,
+          AccountName = "",
+          ProcessId = InitiatingProcessId,
+          InitiatingProcessId,
+          InitiatingProcessFileName,
+          Evidence = strcat(FolderPath, "/", FileName),
+          Arm = "file: user unit written";
+  union ServiceInvocation, UnitFileWritten
+  | sort by Timestamp asc
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: DeviceName
+  - entityType: Account
+    fieldMappings:
+      - identifier: Name
+        columnName: AccountName
+  - entityType: Process
+    fieldMappings:
+      - identifier: ProcessId
+        columnName: ProcessId
+version: 1.0.0
+kind: Scheduled

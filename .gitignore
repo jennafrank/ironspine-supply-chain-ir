@@ -1,0 +1,40 @@
+# ---------------------------------------------------------------------------
+# Restricted source material. Never commit.
+# The TLP:AMBER edition of the IRONSPINE report is not for public release.
+# Only the TLP:CLEAR edition belongs in report/.
+# ---------------------------------------------------------------------------
+IRONSPINE_IR_Report_JennaFrank_v2.7.pdf
+*TLP-AMBER*
+*TLP_AMBER*
+*tlp-amber*
+
+# Any draft or working copy of the report
+IRONSPINE_IR_Report_JennaFrank_v[0-9].[0-9].pdf
+*-draft.pdf
+*-working.pdf
+private/
+
+# Azure / deployment artefacts that can carry tenant detail
+*.parameters.local.json
+*.publishsettings
+.azure/
+azureProfile.json
+
+# Secrets
+.env
+.env.*
+*.pfx
+*.pem
+*.key
+secrets.json
+
+# Python bytecode from running the CI checks locally
+__pycache__/
+*.py[cod]
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/

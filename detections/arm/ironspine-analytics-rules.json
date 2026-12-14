@@ -1,0 +1,717 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "comments": "Operation IRONSPINE (PW-2026-IS01): three custom tables and six Microsoft Sentinel scheduled analytics rules, D1 to D6, from section 09 of the incident response report. Deploys into an empty workspace: the tables are created first and each rule depends on the tables it reads. STATUS: NOT YET DEPLOYED TO A LIVE TENANT. Validated offline only. NOTE: this creates table SCHEMAS only. No data flows into them without a data collection rule, and rule D6 reads the built-in Syslog table, which this template cannot create and which needs the Syslog or AMA connector configured. D5's 7-day lookback and D6's app-account scoping are untested.",
+    "author": "Jenna Frank"
+  },
+  "parameters": {
+    "workspaceName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the Log Analytics workspace that Microsoft Sentinel is enabled on."
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Region for the analytics rules. Defaults to the resource group's region."
+      }
+    },
+    "enableRules": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Create the rules enabled. Defaults to false so they can be reviewed before they alert."
+      }
+    },
+    "retentionInDays": {
+      "type": "int",
+      "defaultValue": 30,
+      "minValue": 4,
+      "maxValue": 730,
+      "metadata": {
+        "description": "Retention for the custom tables."
+      }
+    },
+    "deployTables": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Create the custom tables. Set false if they already exist in the workspace."
+      }
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/tables",
+      "apiVersion": "2022-10-01",
+      "name": "[concat(parameters('workspaceName'), '/DeviceProcessEvents_CL')]",
+      "properties": {
+        "plan": "Analytics",
+        "retentionInDays": "[parameters('retentionInDays')]",
+        "totalRetentionInDays": "[parameters('retentionInDays')]",
+        "schema": {
+          "name": "DeviceProcessEvents_CL",
+          "description": "Operation IRONSPINE hunt table. Schema taken from the Appendix A queries.",
+          "columns": [
+            {
+              "name": "TimeGenerated",
+              "type": "datetime",
+              "description": "Ingestion time. Required by Log Analytics on every custom table."
+            },
+            {
+              "name": "Timestamp",
+              "type": "datetime",
+              "description": "Event time as recorded by the sensor. This is the column the queries filter on."
+            },
+            {
+              "name": "DeviceName",
+              "type": "string",
+              "description": "Short host name, for example nb-app01."
+            },
+            {
+              "name": "AccountName",
+              "type": "string",
+              "description": "Account the process ran as, for example runner or app_svc."
+            },
+            {
+              "name": "ProcessId",
+              "type": "int",
+              "description": "PID of the process that started."
+            },
+            {
+              "name": "InitiatingProcessId",
+              "type": "int",
+              "description": "PID of the parent process."
+            },
+            {
+              "name": "InitiatingProcessFileName",
+              "type": "string",
+              "description": "Image name of the parent, for example python3 or gunicorn."
+            },
+            {
+              "name": "InitiatingProcessCommandLine",
+              "type": "string",
+              "description": "Full command line of the parent."
+            },
+            {
+              "name": "FileName",
+              "type": "string",
+              "description": "Image name of the process that started."
+            },
+            {
+              "name": "ProcessCommandLine",
+              "type": "string",
+              "description": "Full command line of the process that started."
+            },
+            {
+              "name": "SHA1",
+              "type": "string",
+              "description": "Image hash. Empty throughout this dataset: see gap G6 in the report."
+            },
+            {
+              "name": "RunId",
+              "type": "string",
+              "description": "Hunt run identifier. Used by the Appendix A queries, not by the production rules."
+            }
+          ]
+        }
+      },
+      "condition": "[parameters('deployTables')]"
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/tables",
+      "apiVersion": "2022-10-01",
+      "name": "[concat(parameters('workspaceName'), '/DeviceFileEvents_CL')]",
+      "properties": {
+        "plan": "Analytics",
+        "retentionInDays": "[parameters('retentionInDays')]",
+        "totalRetentionInDays": "[parameters('retentionInDays')]",
+        "schema": {
+          "name": "DeviceFileEvents_CL",
+          "description": "Operation IRONSPINE hunt table. Schema taken from the Appendix A queries.",
+          "columns": [
+            {
+              "name": "TimeGenerated",
+              "type": "datetime",
+              "description": "Ingestion time. Required by Log Analytics on every custom table."
+            },
+            {
+              "name": "Timestamp",
+              "type": "datetime",
+              "description": "Event time as recorded by the sensor."
+            },
+            {
+              "name": "DeviceName",
+              "type": "string",
+              "description": "Short host name."
+            },
+            {
+              "name": "ActionType",
+              "type": "string",
+              "description": "File action, for example FileCreated."
+            },
+            {
+              "name": "FolderPath",
+              "type": "string",
+              "description": "Directory the file sits in."
+            },
+            {
+              "name": "FileName",
+              "type": "string",
+              "description": "File name on its own."
+            },
+            {
+              "name": "InitiatingProcessFileName",
+              "type": "string",
+              "description": "Image name of the process that touched the file."
+            },
+            {
+              "name": "InitiatingProcessId",
+              "type": "int",
+              "description": "PID of the process that touched the file."
+            },
+            {
+              "name": "RunId",
+              "type": "string",
+              "description": "Hunt run identifier."
+            }
+          ]
+        }
+      },
+      "condition": "[parameters('deployTables')]"
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/tables",
+      "apiVersion": "2022-10-01",
+      "name": "[concat(parameters('workspaceName'), '/DeviceNetworkEvents_CL')]",
+      "properties": {
+        "plan": "Analytics",
+        "retentionInDays": "[parameters('retentionInDays')]",
+        "totalRetentionInDays": "[parameters('retentionInDays')]",
+        "schema": {
+          "name": "DeviceNetworkEvents_CL",
+          "description": "Operation IRONSPINE hunt table. Schema taken from the Appendix A queries.",
+          "columns": [
+            {
+              "name": "TimeGenerated",
+              "type": "datetime",
+              "description": "Ingestion time. Required by Log Analytics on every custom table."
+            },
+            {
+              "name": "Timestamp",
+              "type": "datetime",
+              "description": "Event time as recorded by the sensor."
+            },
+            {
+              "name": "DeviceName",
+              "type": "string",
+              "description": "Short host name."
+            },
+            {
+              "name": "RemoteIP",
+              "type": "string",
+              "description": "Destination address."
+            },
+            {
+              "name": "RemotePort",
+              "type": "int",
+              "description": "Destination port."
+            },
+            {
+              "name": "LocalIP",
+              "type": "string",
+              "description": "Source address on the host."
+            },
+            {
+              "name": "LocalPort",
+              "type": "int",
+              "description": "Source port. This is what tied the database session to sysmon.py."
+            },
+            {
+              "name": "InitiatingProcessId",
+              "type": "int",
+              "description": "PID that owns the connection."
+            },
+            {
+              "name": "InitiatingProcessFileName",
+              "type": "string",
+              "description": "Image name of the owning process."
+            },
+            {
+              "name": "InitiatingProcessAccountName",
+              "type": "string",
+              "description": "Account the owning process runs as."
+            },
+            {
+              "name": "RunId",
+              "type": "string",
+              "description": "Hunt run identifier."
+            }
+          ]
+        }
+      },
+      "condition": "[parameters('deployTables')]"
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspaceName'), '/Microsoft.SecurityInsights/9264b23e-26ca-5d98-8b30-034b489d3935')]",
+      "kind": "Scheduled",
+      "location": "[parameters('location')]",
+      "properties": {
+        "displayName": "IRONSPINE D1 - Python startup hook (.pth) written into site-packages",
+        "description": "Detects a Python startup hook (.pth) being written into a site-packages directory. Python\nexecutes import lines in .pth files whenever an interpreter starts with that directory on its\npath, so a hook placed there runs without anything importing the package. In Operation IRONSPINE\nthis was the backdoored litellm 1.82.8 release writing litellm_init.pth, 7 minutes 23 seconds\nbefore the backdoor first executed and 11 minutes before it reached production. Validated\nagainst the incident data: 1 hit, 0 false positives.",
+        "severity": "High",
+        "enabled": "[parameters('enableRules')]",
+        "query": "// ===========================================================================\n// D1 \u00b7 Python startup hook (.pth) written into site-packages\n// ===========================================================================\n// Operation IRONSPINE (PW-2026-IS01) \u00b7 report section 09\n// ATT&CK      : T1546.018 Event Triggered Execution: Python Startup Hooks\n// Severity    : High\n// Source      : DeviceFileEvents_CL\n// Threshold   : 1 event\n// Hunt query  : A-16 (as tested), A-50 (production refinement, tested)\n// Status      : Validated on the incident data. 1 hit, litellm_init.pth at\n//               14:15:26 on nb-cicd01, 0 false positives. With the allow-list\n//               applied (A-50) still 1 hit and 0 false positives.\n//\n// Why it matters: this fired 7 minutes 23 seconds before the backdoor first\n// ran, and 11 minutes before the poisoned image reached production. It is the\n// earliest point at which a pipeline gate could have blocked the release\n// before any credential was read.\n//\n// PRODUCTION CHANGES vs the query as tested:\n//   - the RunId == \"is-214-20261024\" hunt filter is REMOVED\n//   - the fixed Oct 2026 time window is REMOVED (Sentinel supplies the window)\n//   - the setuptools allow-list from A-50 is applied\n//\n// Table names are the hunt's own. Map DeviceFileEvents_CL onto your estate's\n// file-event table before use. See detections/README.md.\n// ===========================================================================\n\nDeviceFileEvents_CL\n| where FileName endswith \".pth\"\n| where FolderPath has \"site-packages\"\n// Allow-list: .pth files that setuptools, pip and virtualenv ship as standard.\n// Verified against the incident data in A-50: the backdoor's file still fires.\n| where FileName !in~ (\n    \"distutils-precedence.pth\",\n    \"easy-install.pth\",\n    \"_virtualenv.pth\"\n  )\n| project\n    Timestamp,\n    DeviceName,\n    FileName,\n    FolderPath,\n    ActionType,\n    InitiatingProcessFileName,\n    InitiatingProcessId\n| sort by Timestamp asc",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT1H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "Persistence",
+          "PrivilegeEscalation"
+        ],
+        "techniques": [
+          "T1546"
+        ],
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT5H",
+            "matchingMethod": "AllEntities"
+          }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "DeviceName"
+              }
+            ]
+          },
+          {
+            "entityType": "Process",
+            "fieldMappings": [
+              {
+                "identifier": "ProcessId",
+                "columnName": "InitiatingProcessId"
+              }
+            ]
+          },
+          {
+            "entityType": "File",
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "FileName"
+              }
+            ]
+          }
+        ],
+        "subTechniques": [
+          "T1546.018"
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'DeviceFileEvents_CL')]"
+      ]
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspaceName'), '/Microsoft.SecurityInsights/ff30870f-d1d2-5dde-a907-82cd4cc725a1')]",
+      "kind": "Scheduled",
+      "location": "[parameters('location')]",
+      "properties": {
+        "displayName": "IRONSPINE D2 - Python executing base64-decoded code",
+        "description": "Detects a python3 process whose command line both decodes base64 and calls exec(), the signature\nof an inline obfuscated payload. In Operation IRONSPINE this is the backdoor itself, launched by\nthe .pth startup hook that D1 detects. Validated against the incident data: 2 hits on two hosts,\n0 false positives, and no benign occurrence of the pattern anywhere in the estate.",
+        "severity": "High",
+        "enabled": "[parameters('enableRules')]",
+        "query": "// ===========================================================================\n// D2 \u00b7 Python interpreter executing base64-decoded code\n// ===========================================================================\n// Operation IRONSPINE (PW-2026-IS01) \u00b7 report section 09\n// ATT&CK      : T1059.006 Command and Scripting Interpreter: Python\n//               T1027 Obfuscated Files or Information\n// Severity    : High\n// Source      : DeviceProcessEvents_CL\n// Threshold   : 1 process\n// Hunt query  : A-16\n// Status      : Validated on the incident data. 2 hits, PIDs 3021 (nb-cicd01,\n//               runner) and 3061 (nb-app01, app_svc), 0 false positives.\n//               No benign occurrences of this pattern in the estate.\n//\n// This is the backdoor itself executing: the .pth hook from D1 launches\n// python3 -c \"exec(__import__('base64').b64decode(...))\".\n//\n// PRODUCTION CHANGES vs the query as tested:\n//   - the RunId == \"is-214-20261024\" hunt filter is REMOVED\n//   - the fixed Oct 2026 time window is REMOVED\n//\n// Table names are the hunt's own. See detections/README.md.\n// ===========================================================================\n\nDeviceProcessEvents_CL\n| where FileName =~ \"python3\"\n| where ProcessCommandLine has \"exec(\"\n| where ProcessCommandLine has \"b64decode\"\n| project\n    Timestamp,\n    DeviceName,\n    AccountName,\n    ProcessId,\n    InitiatingProcessId,\n    InitiatingProcessFileName,\n    FileName,\n    ProcessCommandLine\n| sort by Timestamp asc",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT1H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "Execution",
+          "DefenseEvasion"
+        ],
+        "techniques": [
+          "T1027",
+          "T1059"
+        ],
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT5H",
+            "matchingMethod": "AllEntities"
+          }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "DeviceName"
+              }
+            ]
+          },
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "AccountName"
+              }
+            ]
+          },
+          {
+            "entityType": "Process",
+            "fieldMappings": [
+              {
+                "identifier": "ProcessId",
+                "columnName": "ProcessId"
+              },
+              {
+                "identifier": "CommandLine",
+                "columnName": "ProcessCommandLine"
+              }
+            ]
+          }
+        ],
+        "subTechniques": [
+          "T1059.006"
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'DeviceProcessEvents_CL')]"
+      ]
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspaceName'), '/Microsoft.SecurityInsights/2fa801da-8438-539a-9c2f-9b66abcb6ef4')]",
+      "kind": "Scheduled",
+      "location": "[parameters('location')]",
+      "properties": {
+        "displayName": "IRONSPINE D3 - Python child process reading credential files",
+        "description": "Detects a child of a Python process reading credential files such as .aws/credentials,\n.docker/config.json, .env or .git/config. The parent-process filter is what keeps this quiet:\nthe same file list with a non-Python parent was run as a benign twin during the hunt and\nreturned zero rows, so deploy scripts and operators reading .env never enter the rule. Validated\nagainst the incident data: 8 hits, all children of the two backdoor processes, 0 false\npositives.",
+        "severity": "High",
+        "enabled": "[parameters('enableRules')]",
+        "query": "// ===========================================================================\n// D3 \u00b7 Python child process reading credential files\n// ===========================================================================\n// Operation IRONSPINE (PW-2026-IS01) \u00b7 report section 09\n// ATT&CK      : T1552.001 Unsecured Credentials: Credentials in Files\n// Severity    : High\n// Source      : DeviceProcessEvents_CL\n// Threshold   : 1 read\n// Hunt query  : A-16\n// Status      : Validated on the incident data. 8 hits, all children of PIDs\n//               3021 and 3061, 0 false positives.\n//\n// The parent-process filter is what makes this rule quiet. A-16 ran the same\n// file list with a NON-Python parent as a benign twin and returned 0 rows, so\n// deploy scripts and operators reading .env fall outside the rule rather than\n// being excluded after the fact.\n//\n// PRODUCTION CHANGES vs the query as tested:\n//   - the RunId == \"is-214-20261024\" hunt filter is REMOVED\n//   - the fixed Oct 2026 time window is REMOVED\n//\n// Table names are the hunt's own. See detections/README.md.\n// ===========================================================================\n\nDeviceProcessEvents_CL\n| where InitiatingProcessFileName =~ \"python3\"\n| where FileName =~ \"cat\"\n| where ProcessCommandLine has_any (\n    \".aws/credentials\",\n    \".docker/config.json\",\n    \".env\",\n    \".git/config\"\n  )\n| project\n    Timestamp,\n    DeviceName,\n    AccountName,\n    ProcessId,\n    InitiatingProcessId,\n    InitiatingProcessFileName,\n    FileName,\n    ProcessCommandLine\n| sort by Timestamp asc",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT1H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "CredentialAccess"
+        ],
+        "techniques": [
+          "T1552"
+        ],
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT5H",
+            "matchingMethod": "AllEntities"
+          }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "DeviceName"
+              }
+            ]
+          },
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "AccountName"
+              }
+            ]
+          },
+          {
+            "entityType": "Process",
+            "fieldMappings": [
+              {
+                "identifier": "ProcessId",
+                "columnName": "ProcessId"
+              },
+              {
+                "identifier": "CommandLine",
+                "columnName": "ProcessCommandLine"
+              }
+            ]
+          }
+        ],
+        "subTechniques": [
+          "T1552.001"
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'DeviceProcessEvents_CL')]"
+      ]
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspaceName'), '/Microsoft.SecurityInsights/d0ba6560-d735-50ca-ba1c-35ea99395111')]",
+      "kind": "Scheduled",
+      "location": "[parameters('location')]",
+      "properties": {
+        "displayName": "IRONSPINE D4 - User-level systemd service created by an application account",
+        "description": "Detects a user-level systemd service being enabled or its unit file being written under\n.config/systemd/user. In Operation IRONSPINE the backdoor installed itself as sysmon.service,\nnamed after a legitimate Microsoft monitoring tool and placed in the account's home directory\nwhere system-wide service checks do not look. It restarts with the user session, which is why\ncontainment must isolate the host before rotating credentials. Validated against the incident\ndata: 1 hit on the process arm and 1 on the file arm, 0 false positives. User services should\nnot occur on servers at all.",
+        "severity": "High",
+        "enabled": "[parameters('enableRules')]",
+        "query": "// ===========================================================================\n// D4 \u00b7 User-level systemd service created by an application account\n// ===========================================================================\n// Operation IRONSPINE (PW-2026-IS01) \u00b7 report section 09\n// ATT&CK      : T1543.002 Create or Modify System Process: Systemd Service\n// Severity    : High\n// Source      : DeviceProcessEvents_CL, DeviceFileEvents_CL\n// Threshold   : 1 process\n// Hunt query  : A-16 (as tested), A-49 (production refinement, tested)\n// Status      : Validated on the incident data. 1 hit, app_svc at 14:27:06 on\n//               nb-app01, 0 false positives. The file-creation arm (A-49)\n//               returned 1 hit, sysmon.service written by python3 on nb-app01,\n//               0 false positives.\n//\n// The backdoor installed itself as ~/.config/systemd/user/sysmon.service,\n// named after a legitimate Microsoft monitoring tool and living in the user's\n// home directory, where system-wide service checks do not look. It restarts\n// with the user session, which is why containment has to isolate before\n// rotating credentials.\n//\n// PRODUCTION CHANGES vs the query as tested:\n//   - the RunId == \"is-214-20261024\" hunt filter is REMOVED\n//   - the fixed Oct 2026 time window is REMOVED\n//   - the A-49 file-creation arm is unioned in, so the rule catches the unit\n//     file being written as well as systemctl being invoked\n//\n// Table names are the hunt's own. See detections/README.md.\n// ===========================================================================\n\nlet ServiceInvocation = DeviceProcessEvents_CL\n    | where ProcessCommandLine has \"systemctl --user\"\n    | project\n        Timestamp,\n        DeviceName,\n        AccountName,\n        ProcessId,\n        InitiatingProcessId,\n        InitiatingProcessFileName,\n        Evidence = ProcessCommandLine,\n        Arm = \"process: systemctl --user\";\nlet UnitFileWritten = DeviceFileEvents_CL\n    | where FolderPath has \".config/systemd/user\"\n    | project\n        Timestamp,\n        DeviceName,\n        AccountName = \"\",\n        ProcessId = InitiatingProcessId,\n        InitiatingProcessId,\n        InitiatingProcessFileName,\n        Evidence = strcat(FolderPath, \"/\", FileName),\n        Arm = \"file: user unit written\";\nunion ServiceInvocation, UnitFileWritten\n| sort by Timestamp asc",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT1H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "Persistence",
+          "DefenseEvasion"
+        ],
+        "techniques": [
+          "T1036",
+          "T1543"
+        ],
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT5H",
+            "matchingMethod": "AllEntities"
+          }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "DeviceName"
+              }
+            ]
+          },
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "AccountName"
+              }
+            ]
+          },
+          {
+            "entityType": "Process",
+            "fieldMappings": [
+              {
+                "identifier": "ProcessId",
+                "columnName": "ProcessId"
+              }
+            ]
+          }
+        ],
+        "subTechniques": [
+          "T1036.005",
+          "T1543.002"
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'DeviceProcessEvents_CL')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'DeviceFileEvents_CL')]"
+      ]
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspaceName'), '/Microsoft.SecurityInsights/6c34ea08-f4bb-5b52-a33c-2816a35051fd')]",
+      "kind": "Scheduled",
+      "location": "[parameters('location')]",
+      "properties": {
+        "displayName": "IRONSPINE D5 - First-seen external destination for a host",
+        "description": "Detects a host connecting to an external address it has not contacted within the lookback\nperiod. In Operation IRONSPINE first-seen time was the only discriminator available: the\nattacker's address matched legitimate provider traffic on port, protocol, path and account, but\nfirst appeared 87 seconds after the backdoor ran and only from backdoor process IDs. PARTIALLY\nVALIDATED: the 24-hour warm-up version found 2 hits and 0 false positives on the incident data,\nbut the 7-day lookback used here is UNTESTED because the hunt had only about 2 days of history.\nPair with D2 or D3 before alerting, since provider rotation will fire this on its own.",
+        "severity": "Medium",
+        "enabled": "[parameters('enableRules')]",
+        "query": "// ===========================================================================\n// D5 \u00b7 First-seen external destination for a host\n// ===========================================================================\n// Operation IRONSPINE (PW-2026-IS01) \u00b7 report section 09\n// ATT&CK      : T1041 Exfiltration Over C2 Channel\n// Severity    : Medium\n// Source      : DeviceNetworkEvents_CL\n// Threshold   : 1 new host-and-destination pair per host\n// Hunt query  : A-28\n// Status      : PARTIALLY VALIDATED. The rule as tested, with a 24-hour\n//               warm-up, found 2 hits: 198.51.100[.]44 from nb-cicd01 at\n//               14:24:16 and from nb-app01 at 14:26:50, 0 false positives.\n//               The other 32 pairs all first appear on Oct 22, inside the\n//               warm-up. BUT the hunt had only about 2 days of history, so the\n//               7-day lookback written below is UNTESTED.\n//\n// First-seen time is what separates the attacker from the 13 legitimate\n// provider addresses: those all predate the compromise and serve many worker\n// PIDs, whereas this address first appears 87 seconds after the first backdoor\n// run and only from backdoor PIDs. Port, protocol, path and account all match\n// legitimate traffic, so first-seen is the only discriminator.\n//\n// PRODUCTION CHANGES vs the query as tested:\n//   - the RunId == \"is-214-20261024\" hunt filter is REMOVED\n//   - the fixed Oct 2026 time window is REMOVED\n//   - the 24-hour warm-up becomes a 7-day lookback (UNTESTED: the hunt data\n//     did not contain 7 days of history to validate it against)\n//\n// Pair this with D2 or D3 before alerting. On its own it will fire on\n// legitimate provider rotation after the lookback expires.\n//\n// Table names are the hunt's own. See detections/README.md.\n// ===========================================================================\n\nlet Lookback = 7d;      // history used to decide what counts as \"already seen\"\nlet Evaluate = 1h;      // the window this run of the rule evaluates\nlet AlreadySeen =\n    DeviceNetworkEvents_CL\n    | where Timestamp between (ago(Lookback) .. ago(Evaluate))\n    | where not(ipv4_is_in_range(RemoteIP, \"10.0.0.0/8\"))\n    | distinct DeviceName, RemoteIP;\nDeviceNetworkEvents_CL\n| where Timestamp > ago(Evaluate)\n| where not(ipv4_is_in_range(RemoteIP, \"10.0.0.0/8\"))\n// Estates that use the other RFC 1918 ranges, or that see the cloud metadata\n// endpoint 169.254.169.254, should exclude them here too. The hunt estate used\n// 10.0.0.0/8 only, so that is all this rule excludes as tested.\n// | where not(ipv4_is_in_range(RemoteIP, \"172.16.0.0/12\"))\n// | where not(ipv4_is_in_range(RemoteIP, \"192.168.0.0/16\"))\n// | where not(ipv4_is_in_range(RemoteIP, \"169.254.0.0/16\"))\n| join kind=leftanti AlreadySeen on DeviceName, RemoteIP\n| summarize\n    FirstSeen = min(Timestamp),\n    Connections = count(),\n    RemotePorts = make_set(RemotePort, 5),\n    ProcessIds = make_set(InitiatingProcessId, 5),\n    Processes = make_set(InitiatingProcessFileName, 5),\n    Accounts = make_set(InitiatingProcessAccountName, 5)\n    by DeviceName, RemoteIP\n| sort by FirstSeen asc",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "P7D",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT1H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "Exfiltration",
+          "CommandAndControl"
+        ],
+        "techniques": [
+          "T1041"
+        ],
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT5H",
+            "matchingMethod": "AllEntities"
+          }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "DeviceName"
+              }
+            ]
+          },
+          {
+            "entityType": "IP",
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "RemoteIP"
+              }
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'DeviceNetworkEvents_CL')]"
+      ]
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspaceName'), '/Microsoft.SecurityInsights/6562c6a2-731b-5cfe-a662-450cdd144d6e')]",
+      "kind": "Scheduled",
+      "location": "[parameters('location')]",
+      "properties": {
+        "displayName": "IRONSPINE D6 - Database catalogue reconnaissance or bulk export",
+        "description": "Detects PostgreSQL statements that read the system catalogue (information_schema, pg_catalog,\npg_roles, pg_stat_user_tables) or export in bulk with COPY ... TO STDOUT. The application names\nits columns, filters with WHERE or parameters and never touches the catalogue, so these\nstatements do the opposite of normal traffic. PARTIALLY VALIDATED: 6 hits inside the attacker\nsession and 0 in the baseline, including the nightly pg_dump, but the app-account scoping used\nhere is UNTESTED. KNOWN LIMITATION: this misses the plain SELECT * ... LIMIT reads, which were 6\nof the 12 attacker statements.",
+        "severity": "Medium",
+        "enabled": "[parameters('enableRules')]",
+        "query": "// ===========================================================================\n// D6 \u00b7 Database catalogue reconnaissance or bulk export\n// ===========================================================================\n// Operation IRONSPINE (PW-2026-IS01) \u00b7 report section 09\n// ATT&CK      : T1213 Data from Information Repositories\n//               T1087 Account Discovery\n// Severity    : Medium\n// Source      : Syslog (PostgreSQL statement logging on nb-db01)\n// Threshold   : 1 statement\n// Hunt query  : A-16\n// Status      : PARTIALLY VALIDATED. The rule as tested found 6 hits between\n//               14:28:55 and 14:35:30, all inside the attacker session, and 0\n//               in the baseline, including the nightly pg_dump. BUT the\n//               app-account scoping written below is UNTESTED.\n//\n// KNOWN LIMITATION, stated in the report: D6 misses the plain\n// SELECT * ... LIMIT reads, which are 6 of the 12 attacker statements. It\n// catches the catalogue reconnaissance and the bulk export, not the\n// straightforward table reads.\n//\n// What made this quiet in testing: the application names its columns, filters\n// with WHERE or parameters, and never touches the system catalogue. These\n// statements do the opposite.\n//\n// PRODUCTION CHANGES vs the query as tested:\n//   - the RunId_CF == \"is-214-20261024\" hunt filter is REMOVED\n//     (note: this table carries the run id in RunId_CF, not RunId)\n//   - the fixed Oct 2026 time window is REMOVED\n//   - the Computer =~ \"nb-db01\" filter is REMOVED, so the rule covers every\n//     database host sending statement logs\n//   - statements are scoped to application accounts (UNTESTED). The account is\n//     parsed out of the PostgreSQL log line prefix, which is deployment\n//     specific: confirm the regex against your own log_line_prefix setting\n//     before relying on it.\n//\n// Table names are the hunt's own. See detections/README.md.\n// ===========================================================================\n\nlet AppAccounts = dynamic([\"app_svc\"]);   // scope to your application accounts\nSyslog\n| where SyslogMessage has \"statement:\"\n| where SyslogMessage has_any (\n    \"information_schema\",\n    \"pg_catalog\",\n    \"pg_roles\",\n    \"pg_stat_user_tables\",\n    \"TO STDOUT\"\n  )\n| extend Statement = extract(@\"statement:\\s*(.*)\", 1, SyslogMessage)\n// UNTESTED. PostgreSQL's log_line_prefix is deployment specific. This assumes\n// a prefix that carries user=<name>; adjust or drop the next two lines if\n// yours does not.\n| extend DbAccount = extract(@\"user=([A-Za-z0-9_]+)\", 1, SyslogMessage)\n| where isempty(DbAccount) or DbAccount in~ (AppAccounts)\n| project\n    TimeGenerated,\n    Computer,\n    ProcessName,\n    DbAccount,\n    Statement,\n    SyslogMessage\n| sort by TimeGenerated asc",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT1H",
+        "suppressionEnabled": false,
+        "tactics": [
+          "Discovery",
+          "Collection"
+        ],
+        "techniques": [
+          "T1087",
+          "T1213"
+        ],
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT5H",
+            "matchingMethod": "AllEntities"
+          }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "Computer"
+              }
+            ]
+          },
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "DbAccount"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "outputs": {
+    "deployedRules": {
+      "type": "array",
+      "value": [
+        "IRONSPINE D1 - Python startup hook (.pth) written into site-packages",
+        "IRONSPINE D2 - Python executing base64-decoded code",
+        "IRONSPINE D3 - Python child process reading credential files",
+        "IRONSPINE D4 - User-level systemd service created by an application account",
+        "IRONSPINE D5 - First-seen external destination for a host",
+        "IRONSPINE D6 - Database catalogue reconnaissance or bulk export"
+      ]
+    },
+    "deployedTables": {
+      "type": "array",
+      "value": [
+        "DeviceProcessEvents_CL",
+        "DeviceFileEvents_CL",
+        "DeviceNetworkEvents_CL"
+      ]
+    },
+    "rulesEnabled": {
+      "type": "bool",
+      "value": "[parameters('enableRules')]"
+    },
+    "deploymentNote": {
+      "type": "string",
+      "value": "Table schemas only: data needs a data collection rule. D6 reads the built-in Syslog table, not created here."
+    }
+  }
+}

@@ -1,0 +1,100 @@
+id: 6562c6a2-731b-5cfe-a662-450cdd144d6e
+name: IRONSPINE D6 - Database catalogue reconnaissance or bulk export
+description: |
+  Detects PostgreSQL statements that read the system catalogue (information_schema, pg_catalog,
+  pg_roles, pg_stat_user_tables) or export in bulk with COPY ... TO STDOUT. The application names
+  its columns, filters with WHERE or parameters and never touches the catalogue, so these
+  statements do the opposite of normal traffic. PARTIALLY VALIDATED: 6 hits inside the attacker
+  session and 0 in the baseline, including the nightly pg_dump, but the app-account scoping used
+  here is UNTESTED. KNOWN LIMITATION: this misses the plain SELECT * ... LIMIT reads, which were 6
+  of the 12 attacker statements.
+severity: Medium
+status: Available
+requiredDataConnectors:
+  - connectorId: Syslog
+    dataTypes:
+      - Syslog
+queryFrequency: PT1H
+queryPeriod: PT1H
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+  - Collection
+relevantTechniques:
+  - T1213
+  - T1087
+query: |
+  // ===========================================================================
+  // D6 · Database catalogue reconnaissance or bulk export
+  // ===========================================================================
+  // Operation IRONSPINE (PW-2026-IS01) · report section 09
+  // ATT&CK      : T1213 Data from Information Repositories
+  //               T1087 Account Discovery
+  // Severity    : Medium
+  // Source      : Syslog (PostgreSQL statement logging on nb-db01)
+  // Threshold   : 1 statement
+  // Hunt query  : A-16
+  // Status      : PARTIALLY VALIDATED. The rule as tested found 6 hits between
+  //               14:28:55 and 14:35:30, all inside the attacker session, and 0
+  //               in the baseline, including the nightly pg_dump. BUT the
+  //               app-account scoping written below is UNTESTED.
+  //
+  // KNOWN LIMITATION, stated in the report: D6 misses the plain
+  // SELECT * ... LIMIT reads, which are 6 of the 12 attacker statements. It
+  // catches the catalogue reconnaissance and the bulk export, not the
+  // straightforward table reads.
+  //
+  // What made this quiet in testing: the application names its columns, filters
+  // with WHERE or parameters, and never touches the system catalogue. These
+  // statements do the opposite.
+  //
+  // PRODUCTION CHANGES vs the query as tested:
+  //   - the RunId_CF == "is-214-20261024" hunt filter is REMOVED
+  //     (note: this table carries the run id in RunId_CF, not RunId)
+  //   - the fixed Oct 2026 time window is REMOVED
+  //   - the Computer =~ "nb-db01" filter is REMOVED, so the rule covers every
+  //     database host sending statement logs
+  //   - statements are scoped to application accounts (UNTESTED). The account is
+  //     parsed out of the PostgreSQL log line prefix, which is deployment
+  //     specific: confirm the regex against your own log_line_prefix setting
+  //     before relying on it.
+  //
+  // Table names are the hunt's own. See detections/README.md.
+  // ===========================================================================
+
+  let AppAccounts = dynamic(["app_svc"]);   // scope to your application accounts
+  Syslog
+  | where SyslogMessage has "statement:"
+  | where SyslogMessage has_any (
+      "information_schema",
+      "pg_catalog",
+      "pg_roles",
+      "pg_stat_user_tables",
+      "TO STDOUT"
+    )
+  | extend Statement = extract(@"statement:\s*(.*)", 1, SyslogMessage)
+  // UNTESTED. PostgreSQL's log_line_prefix is deployment specific. This assumes
+  // a prefix that carries user=<name>; adjust or drop the next two lines if
+  // yours does not.
+  | extend DbAccount = extract(@"user=([A-Za-z0-9_]+)", 1, SyslogMessage)
+  | where isempty(DbAccount) or DbAccount in~ (AppAccounts)
+  | project
+      TimeGenerated,
+      Computer,
+      ProcessName,
+      DbAccount,
+      Statement,
+      SyslogMessage
+  | sort by TimeGenerated asc
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: Computer
+  - entityType: Account
+    fieldMappings:
+      - identifier: Name
+        columnName: DbAccount
+version: 1.0.0
+kind: Scheduled

@@ -1,0 +1,79 @@
+id: ff30870f-d1d2-5dde-a907-82cd4cc725a1
+name: IRONSPINE D2 - Python executing base64-decoded code
+description: |
+  Detects a python3 process whose command line both decodes base64 and calls exec(), the signature
+  of an inline obfuscated payload. In Operation IRONSPINE this is the backdoor itself, launched by
+  the .pth startup hook that D1 detects. Validated against the incident data: 2 hits on two hosts,
+  0 false positives, and no benign occurrence of the pattern anywhere in the estate.
+severity: High
+status: Available
+requiredDataConnectors:
+  - connectorId: CustomLogsAma
+    dataTypes:
+      - DeviceProcessEvents_CL
+queryFrequency: PT1H
+queryPeriod: PT1H
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Execution
+  - DefenseEvasion
+relevantTechniques:
+  - T1059.006
+  - T1027
+query: |
+  // ===========================================================================
+  // D2 · Python interpreter executing base64-decoded code
+  // ===========================================================================
+  // Operation IRONSPINE (PW-2026-IS01) · report section 09
+  // ATT&CK      : T1059.006 Command and Scripting Interpreter: Python
+  //               T1027 Obfuscated Files or Information
+  // Severity    : High
+  // Source      : DeviceProcessEvents_CL
+  // Threshold   : 1 process
+  // Hunt query  : A-16
+  // Status      : Validated on the incident data. 2 hits, PIDs 3021 (nb-cicd01,
+  //               runner) and 3061 (nb-app01, app_svc), 0 false positives.
+  //               No benign occurrences of this pattern in the estate.
+  //
+  // This is the backdoor itself executing: the .pth hook from D1 launches
+  // python3 -c "exec(__import__('base64').b64decode(...))".
+  //
+  // PRODUCTION CHANGES vs the query as tested:
+  //   - the RunId == "is-214-20261024" hunt filter is REMOVED
+  //   - the fixed Oct 2026 time window is REMOVED
+  //
+  // Table names are the hunt's own. See detections/README.md.
+  // ===========================================================================
+
+  DeviceProcessEvents_CL
+  | where FileName =~ "python3"
+  | where ProcessCommandLine has "exec("
+  | where ProcessCommandLine has "b64decode"
+  | project
+      Timestamp,
+      DeviceName,
+      AccountName,
+      ProcessId,
+      InitiatingProcessId,
+      InitiatingProcessFileName,
+      FileName,
+      ProcessCommandLine
+  | sort by Timestamp asc
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: DeviceName
+  - entityType: Account
+    fieldMappings:
+      - identifier: Name
+        columnName: AccountName
+  - entityType: Process
+    fieldMappings:
+      - identifier: ProcessId
+        columnName: ProcessId
+      - identifier: CommandLine
+        columnName: ProcessCommandLine
+version: 1.0.0
+kind: Scheduled

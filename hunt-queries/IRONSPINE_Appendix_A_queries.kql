@@ -1,0 +1,753 @@
+// ===========================================================================
+// Operation IRONSPINE (NovaBridge Analytics) - PW-2026-IS01
+// Appendix A - all 50 hunt queries, A-1 to A-50
+//
+// Source: IRONSPINE_IR_Report_JennaFrank_v2.7_TLP-CLEAR.pdf, Appendix A.
+// Run in Sentinel workspace LAW-HuntPractice, 22 to 27 November 2026.
+// All times UTC.
+//
+// ---------------------------------------------------------------------------
+// THESE QUERIES ARE EXACTLY AS RUN
+// ---------------------------------------------------------------------------
+// Indicator literals are NOT defanged here, so every query copies straight into
+// Sentinel and runs as printed. The external address in them, 198.51.100.44, is
+// an RFC 5737 TEST-NET-2 documentation address, reserved for documentation and
+// not routable on the public internet.
+//
+// TABLE NAMES ARE CUSTOM. These are the hunt's own tables
+//    (DeviceProcessEvents_CL, DeviceFileEvents_CL, DeviceNetworkEvents_CL,
+//    DeviceLogonEvents_CL, CICDPipeline_CL, PackageAudit_CL, Syslog). Map them
+//    onto your own schema. Note that Syslog here carries the run identifier in
+//    RunId_CF, not RunId.
+//
+// Every query is scoped to RunId == "is-214-20261024", the hunt run. That
+// filter is deliberate here. It is REMOVED from the production detection rules
+// under detections/. See detections/README.md.
+//
+// Queries that returned no rows carry that result as a comment.
+// ===========================================================================
+
+
+// -------------------------------------------------------------------------
+// A-1 · litellm install record (F1)
+// -------------------------------------------------------------------------
+PackageAudit_CL
+| where RunId == "is-214-20261024"
+| where TimeGenerated between (datetime(2026-10-24T14:00:00Z) .. datetime(2026-10-24T16:00:00Z))
+| where PackageName =~ "litellm"
+| project TimeGenerated, Computer, PackageName, PreviousVersion, Version,
+    HashVerified, InstalledBy
+
+// -------------------------------------------------------------------------
+// A-2 · Update job steps, install to deploy (F1, F4)
+// -------------------------------------------------------------------------
+CICDPipeline_CL
+| where RunId == "is-214-20261024"
+| where TimeGenerated between (datetime(2026-10-24T14:15:00Z) .. datetime(2026-10-24T14:30:00Z))
+| where JobName == "weekly-dependency-update" or CommitSha == "a3f7c1e"
+    or StepName has_any ("deploy", "test", "pytest")
+| project TimeGenerated, JobName, StepName, JobStatus, Duration, StepOutput, CommitSha
+| sort by TimeGenerated asc
+
+// -------------------------------------------------------------------------
+// A-3 · Every file created in the window (F2, F5)
+// -------------------------------------------------------------------------
+DeviceFileEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-24T14:00:00Z) .. datetime(2026-10-24T16:00:00Z))
+| project Timestamp, DeviceName, ActionType, FolderPath, FileName,
+    InitiatingProcessFileName, InitiatingProcessId
+| sort by Timestamp asc
+
+// -------------------------------------------------------------------------
+// A-4 · Backdoor process tree on nb-app01 (F1, F5, F7)
+// -------------------------------------------------------------------------
+DeviceProcessEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-24T14:00:00Z) .. datetime(2026-10-24T16:00:00Z))
+| where ProcessId in (3010, 3061) or InitiatingProcessId in (3010, 3061)
+    or ProcessCommandLine has_any ("litellm_init", "sysmon", "base64", "exec(", ".pth",
+        "subprocess", "/tmp/", "openssl")
+| project Timestamp, DeviceName, AccountName, ProcessId, InitiatingProcessId,
+    InitiatingProcessFileName, FileName, ProcessCommandLine
+| sort by Timestamp asc
+
+// -------------------------------------------------------------------------
+// A-5 · Parents of the backdoor and children of sysmon.py (F2, F4)
+// -------------------------------------------------------------------------
+DeviceProcessEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-24T14:00:00Z) .. datetime(2026-10-24T16:00:00Z))
+| where ProcessId in (3020, 3060, 3070) or InitiatingProcessId in (3020, 3060, 3070)
+| project Timestamp, DeviceName, AccountName, ProcessId, InitiatingProcessId,
+    InitiatingProcessFileName, InitiatingProcessCommandLine, FileName, ProcessCommandLine
+| sort by Timestamp asc
+
+// -------------------------------------------------------------------------
+// A-6 · What the backdoor ran on nb-cicd01 (F3)
+// -------------------------------------------------------------------------
+DeviceProcessEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-24T14:00:00Z) .. datetime(2026-10-24T16:00:00Z))
+| where ProcessCommandLine has "b64decode" or InitiatingProcessId == 3021
+    or (DeviceName =~ "nb-cicd01" and ProcessCommandLine has_any (".env", "credentials",
+        "config.json", ".git/config", "sysmon", "systemctl"))
+| project Timestamp, DeviceName, AccountName, ProcessId, InitiatingProcessId, FileName,
+    ProcessCommandLine
+| sort by Timestamp asc
+
+// -------------------------------------------------------------------------
+// A-7 · Backdoor executions per host, whole run (F4)
+// -------------------------------------------------------------------------
+DeviceProcessEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where ProcessCommandLine has "b64decode" or ProcessCommandLine has "sysmon"
+    or ProcessCommandLine has "/tmp/.nb"
+| summarize PayloadRuns = countif(ProcessCommandLine has "b64decode"),
+    FollowOnCmds = countif(ProcessCommandLine !has "b64decode"),
+    First = min(Timestamp), Last = max(Timestamp) by DeviceName
+
+// -------------------------------------------------------------------------
+// A-8 · External destinations from nb-app01, first seen across the baseline (F7, section 07)
+// -------------------------------------------------------------------------
+DeviceNetworkEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-22T00:00:00Z) .. datetime(2026-10-25T00:00:00Z))
+| where DeviceName =~ "nb-app01"
+| where not(ipv4_is_in_range(RemoteIP, "10.0.0.0/8"))
+| summarize Conns = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp),
+    Ports = make_set(RemotePort), PIDs = make_set(InitiatingProcessId, 6) by RemoteIP
+| sort by FirstSeen desc
+
+// -------------------------------------------------------------------------
+// A-9 · Every connection to the exfiltration address (F3, F7)
+// -------------------------------------------------------------------------
+DeviceNetworkEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-24T14:00:00Z) .. datetime(2026-10-24T16:00:00Z))
+| where RemoteIP == "198.51.100.44"
+| sort by Timestamp asc
+| extend GapSec = datetime_diff('second', Timestamp, prev(Timestamp))
+| project Timestamp, GapSec, RemotePort, LocalPort, InitiatingProcessId,
+    InitiatingProcessAccountName
+
+// -------------------------------------------------------------------------
+// A-10 · Exfiltration vs provider traffic, property by property (section 07)
+// -------------------------------------------------------------------------
+DeviceNetworkEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where DeviceName =~ "nb-app01" and InitiatingProcessFileName =~ "python3"
+| where not(ipv4_is_in_range(RemoteIP, "10.0.0.0/8"))
+| extend Kind = iff(RemoteIP == "198.51.100.44", "EXFIL", "LEGIT")
+| summarize Conns = count(), IPs = dcount(RemoteIP), PIDs = dcount(InitiatingProcessId),
+    Paths = make_set(InitiatingProcessFolderPath),
+    Accts = make_set(InitiatingProcessAccountName), Ports = make_set(RemotePort),
+    LPorts = dcount(LocalPort), Proto = make_set(Protocol), Act = make_set(ActionType)
+    by Kind
+
+// -------------------------------------------------------------------------
+// A-11 · Count of legitimate provider addresses (section 07)
+// -------------------------------------------------------------------------
+DeviceNetworkEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where DeviceName =~ "nb-app01" and InitiatingProcessFileName =~ "python3"
+| where not(ipv4_is_in_range(RemoteIP, "10.0.0.0/8")) and RemoteIP != "198.51.100.44"
+| summarize FullSpan = dcount(RemoteIP),
+    InWindow = dcountif(RemoteIP, Timestamp between
+        (datetime(2026-10-24T14:00:00Z) .. datetime(2026-10-24T16:00:00Z))),
+    IPs = make_set(RemoteIP)
+
+// -------------------------------------------------------------------------
+// A-12 · Database statements never seen before the compromise (F6)
+// -------------------------------------------------------------------------
+Syslog
+| where RunId_CF == "is-214-20261024"
+| where Computer =~ "nb-db01"
+| where TimeGenerated between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where SyslogMessage has "statement:"
+| extend Stmt = extract(@"statement:\s*(.*)", 1, SyslogMessage)
+| summarize N = count(), First = min(TimeGenerated), Last = max(TimeGenerated) by Stmt
+| where First > datetime(2026-10-24T14:20:00Z)
+| sort by First asc
+
+// -------------------------------------------------------------------------
+// A-13 · Database connections around the attacker session (F6)
+// -------------------------------------------------------------------------
+Syslog
+| where RunId_CF == "is-214-20261024"
+| where Computer =~ "nb-db01"
+| where TimeGenerated between (datetime(2026-10-24T14:28:00Z) .. datetime(2026-10-24T14:36:00Z))
+| where SyslogMessage !has "statement:" and SyslogMessage !has "duration:"
+    and SyslogMessage !has "vacuum" and SyslogMessage !has "checkpoint"
+| project TimeGenerated, ProcessName, SyslogMessage
+| sort by TimeGenerated asc
+
+// -------------------------------------------------------------------------
+// A-14 · Restart-storm test, restarts and gunicorn starts per 2 hours (section 07)
+// -------------------------------------------------------------------------
+DeviceProcessEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-22T00:00:00Z) .. datetime(2026-10-25T00:00:00Z))
+| where ProcessCommandLine has "systemctl restart analytics"
+    or (DeviceName =~ "nb-app01" and ProcessCommandLine has "gunicorn")
+| extend Kind = iff(ProcessCommandLine has "restart", "restart", "gunicorn_start")
+| summarize N = count() by Kind, Bin = bin(Timestamp, 2h)
+| evaluate pivot(Kind, sum(N))
+| sort by Bin asc
+
+// -------------------------------------------------------------------------
+// A-15 · Logons in the window (section 07)
+// -------------------------------------------------------------------------
+DeviceLogonEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-24T14:00:00Z) .. datetime(2026-10-24T16:00:00Z))
+| summarize Logons = count(), Sources = make_set(RemoteIP, 10),
+    Types = make_set(LogonType), Acts = make_set(ActionType) by DeviceName, AccountName
+| sort by DeviceName asc, Logons desc
+
+// -------------------------------------------------------------------------
+// A-16 · Detection validation, D1 to D4 and D6 over the whole run (section 09)
+// -------------------------------------------------------------------------
+let S = datetime(2026-10-20T00:00:00Z);
+let E = datetime(2026-10-26T00:00:00Z);
+let D1 = DeviceFileEvents_CL
+    | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+    | where FileName endswith ".pth" and FolderPath has "site-packages"
+    | summarize Hits = count(), First = min(Timestamp), Last = max(Timestamp),
+        Hosts = make_set(DeviceName), What = make_set(tostring(FileName), 5)
+    | extend Rule = "D1 .pth in site-packages";
+let D2 = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+    | where FileName =~ "python3" and ProcessCommandLine has "exec("
+        and ProcessCommandLine has "b64decode"
+    | summarize Hits = count(), First = min(Timestamp), Last = max(Timestamp),
+        Hosts = make_set(DeviceName), What = make_set(tostring(AccountName), 5)
+    | extend Rule = "D2 python exec b64decode";
+let D3 = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+    | where InitiatingProcessFileName =~ "python3" and FileName =~ "cat"
+    | where ProcessCommandLine has_any (".aws/credentials", ".docker/config.json",
+        ".env", ".git/config")
+    | summarize Hits = count(), First = min(Timestamp), Last = max(Timestamp),
+        Hosts = make_set(DeviceName), What = make_set(tostring(InitiatingProcessId), 5)
+    | extend Rule = "D3 python child reads cred files";
+let D3noise = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+    | where InitiatingProcessFileName !~ "python3" and FileName =~ "cat"
+    | where ProcessCommandLine has_any (".aws/credentials", ".docker/config.json",
+        ".env", ".git/config")
+    | summarize Hits = count(), First = min(Timestamp), Last = max(Timestamp),
+        Hosts = make_set(DeviceName), What = make_set(tostring(InitiatingProcessFileName), 5)
+    | extend Rule = "D3 excluded: same reads, non-python parent";
+let D4 = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+    | where ProcessCommandLine has "systemctl --user"
+    | summarize Hits = count(), First = min(Timestamp), Last = max(Timestamp),
+        Hosts = make_set(DeviceName), What = make_set(tostring(AccountName), 5)
+    | extend Rule = "D4 systemctl --user";
+let D6 = Syslog
+    | where RunId_CF == "is-214-20261024" and Computer =~ "nb-db01"
+    | where TimeGenerated between (S .. E)
+    | where SyslogMessage has "statement:"
+    | where SyslogMessage has_any ("information_schema", "pg_catalog", "pg_roles",
+        "pg_stat_user_tables", "TO STDOUT")
+    | summarize Hits = count(), First = min(TimeGenerated), Last = max(TimeGenerated),
+        Hosts = make_set(Computer), What = make_set(substring(SyslogMessage, 0, 40), 3)
+    | extend Rule = "D6 catalogue or COPY on nb-db01";
+union D1, D2, D3, D3noise, D4, D6
+| project Rule, Hits, First, Last, Hosts, What
+
+// -------------------------------------------------------------------------
+// A-17 · Python starts before and after each host's first trigger (section 08, G8)
+// -------------------------------------------------------------------------
+DeviceProcessEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-24T14:00:00Z) .. datetime(2026-10-24T16:00:00Z))
+| where FileName =~ "python3"
+| extend AfterTrigger = iff(
+    (DeviceName =~ "nb-cicd01" and Timestamp > datetime(2026-10-24T14:22:49Z))
+    or (DeviceName =~ "nb-app01" and Timestamp > datetime(2026-10-24T14:26:43Z)),
+    "after", "before")
+| summarize Starts = count(), First = min(Timestamp), Last = max(Timestamp),
+    Parents = make_set(InitiatingProcessFileName, 6),
+    Sample = make_set(ProcessCommandLine, 4) by DeviceName, FolderPath, AfterTrigger
+| sort by DeviceName asc, AfterTrigger asc
+
+// -------------------------------------------------------------------------
+// A-18 · What launched the Python starts after each trigger (section 08, G8)
+// -------------------------------------------------------------------------
+DeviceProcessEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-24T14:00:00Z) .. datetime(2026-10-24T16:00:00Z))
+| where FileName =~ "python3"
+| where (DeviceName =~ "nb-cicd01" and Timestamp > datetime(2026-10-24T14:22:49.3Z))
+    or (DeviceName =~ "nb-app01" and Timestamp > datetime(2026-10-24T14:26:43.6Z))
+| extend Args = split(ProcessCommandLine, " ")
+| extend Launcher = strcat(InitiatingProcessFileName, " > ", tostring(Args[1]), " ",
+    tostring(Args[2]))
+| summarize Starts = count(), First = min(Timestamp), Last = max(Timestamp),
+    Accounts = make_set(AccountName, 4) by DeviceName, Launcher
+| sort by DeviceName asc, Starts desc
+
+// -------------------------------------------------------------------------
+// A-19 · Every process on the runner between the .pth write and the first trigger (F2, G8)
+// -------------------------------------------------------------------------
+DeviceProcessEvents_CL
+| where RunId == "is-214-20261024"
+| where DeviceName =~ "nb-cicd01"
+| where Timestamp between (datetime(2026-10-24T14:15:20Z) .. datetime(2026-10-24T14:23:10Z))
+| project Timestamp, AccountName, ProcessId, InitiatingProcessId,
+    InitiatingProcessFileName, FileName, ProcessCommandLine
+| sort by Timestamp asc
+
+// -------------------------------------------------------------------------
+// A-20 · Python starts launched by the poisoned environments, whole run, joined to the payload (F2, G8)
+// -------------------------------------------------------------------------
+let S = datetime(2026-10-20T00:00:00Z);
+let E = datetime(2026-10-26T00:00:00Z);
+let starts = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024"
+    | where Timestamp between (S .. E)
+    | where FileName =~ "python3"
+    | where InitiatingProcessFileName in~ ("Runner.Listener", "dockerd");
+let payload = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024" and ProcessCommandLine has "b64decode"
+    | project DeviceName, ParentPid = InitiatingProcessId, PayloadAt = Timestamp;
+starts
+| join kind=leftouter payload on DeviceName, $left.ProcessId == $right.ParentPid
+| project Timestamp, DeviceName, InitiatingProcessFileName, ProcessId,
+    ProcessCommandLine, PayloadAt
+| sort by DeviceName asc, Timestamp asc
+
+// -------------------------------------------------------------------------
+// A-21 · Process owning the attacker's database session (F6, G2, G4)
+// -------------------------------------------------------------------------
+DeviceNetworkEvents_CL
+| where RunId == "is-214-20261024"
+| where DeviceName =~ "nb-app01"
+| where Timestamp between (datetime(2026-10-24T14:27:00Z) .. datetime(2026-10-24T14:37:00Z))
+| where RemoteIP == "10.7.0.30" and RemotePort == 5432
+| project Timestamp, LocalPort, InitiatingProcessId, InitiatingProcessFileName,
+    InitiatingProcessAccountName
+| sort by Timestamp asc
+
+// -------------------------------------------------------------------------
+// A-22 · Scope tests: attacker IP from any host, dump.csv origin, pushes, file events (F7, G1, G4, G9)
+// -------------------------------------------------------------------------
+let S = datetime(2026-10-20T00:00:00Z);
+let E = datetime(2026-10-26T00:00:00Z);
+let T1 = DeviceNetworkEvents_CL
+    | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+    | where RemoteIP == "198.51.100.44"
+    | extend Who = strcat(DeviceName, " pid ", tostring(InitiatingProcessId))
+    | summarize N = count(), First = min(Timestamp), Last = max(Timestamp),
+        Detail = strcat_array(make_set(Who), ", ")
+    | extend Test = "T1 hosts reaching 198.51.100.44";
+let T2 = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+    | where DeviceName =~ "nb-app01"
+    | where ProcessCommandLine has_any ("dump.csv", "/tmp/.nb")
+        or FileName in~ ("psql", "pg_dump")
+    | summarize N = count(), First = min(Timestamp), Last = max(Timestamp),
+        Detail = strcat_array(make_set(ProcessCommandLine, 6), " | ")
+    | extend Test = "T2 dump.csv / psql / pg_dump on app01";
+let T3 = CICDPipeline_CL
+    | where RunId == "is-214-20261024"
+    | where TimeGenerated between (datetime(2026-10-24T14:25:39Z) .. E)
+    | where StepName has_any ("push", "publish", "release")
+        or StepOutput has_any ("Pushing", "git push")
+    | extend Step = strcat(JobName, "/", StepName)
+    | summarize N = count(), First = min(TimeGenerated), Last = max(TimeGenerated),
+        Detail = strcat_array(make_set(Step, 8), ", ")
+    | extend Test = "T3 pushes after 14:25:38";
+let T4 = DeviceFileEvents_CL
+    | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+    | where FolderPath has "/tmp/.nb" or FileName has "dump"
+    | summarize N = count(), First = min(Timestamp), Last = max(Timestamp),
+        Detail = strcat_array(make_set(FolderPath), ", ")
+    | extend Test = "T4 file events under /tmp/.nb";
+union T1, T2, T3, T4
+| project Test, N, First, Last, Detail
+
+// -------------------------------------------------------------------------
+// A-23 · Registry pushes per 6 hours, whole run (G9)
+// -------------------------------------------------------------------------
+CICDPipeline_CL
+| where RunId == "is-214-20261024"
+| where TimeGenerated between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where StepName has "push"
+| extend Image = extract(@"Pushing (\S+)", 1, StepOutput)
+| summarize Pushes = count(), Jobs = make_set(JobName, 4), Images = make_set(Image, 4),
+    Runners = make_set(Runner, 4) by Bin = bin(TimeGenerated, 6h)
+| sort by Bin asc
+
+// -------------------------------------------------------------------------
+// A-24 · nb-app01 process starts and connections per 10 minutes, Oct 24 against Oct 23 (G7)
+// -------------------------------------------------------------------------
+let W1 = datetime(2026-10-23T14:00:00Z);
+let W2 = datetime(2026-10-24T14:00:00Z);
+let p = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024" and DeviceName =~ "nb-app01"
+    | where Timestamp between (W1 .. 2h) or Timestamp between (W2 .. 2h)
+    | summarize Procs = count()
+        by Day = format_datetime(Timestamp, "MM-dd"),
+           Slot = format_datetime(bin(Timestamp, 10m), "HH:mm");
+let n = DeviceNetworkEvents_CL
+    | where RunId == "is-214-20261024" and DeviceName =~ "nb-app01"
+    | where Timestamp between (W1 .. 2h) or Timestamp between (W2 .. 2h)
+    | summarize Conns = count()
+        by Day = format_datetime(Timestamp, "MM-dd"),
+           Slot = format_datetime(bin(Timestamp, 10m), "HH:mm");
+p
+| join kind=inner n on Day, Slot
+| project Slot, Day, Procs, Conns
+| sort by Slot asc, Day asc
+
+// -------------------------------------------------------------------------
+// A-25 · Errors during the attacker session; hash and grandparent fields (G5, G6)
+// -------------------------------------------------------------------------
+let S = datetime(2026-10-20T00:00:00Z);
+let E = datetime(2026-10-26T00:00:00Z);
+let T5 = Syslog
+    | where RunId_CF == "is-214-20261024" and Computer =~ "nb-db01"
+    | where TimeGenerated between (datetime(2026-10-24T14:28:00Z) .. 12m)
+    | where SyslogMessage has_any ("ERROR", "FATAL", "denied", "permission")
+    | summarize N = count(),
+        Detail = strcat_array(make_set(substring(SyslogMessage, 0, 80), 5), " | ")
+    | extend Test = "T5 DB errors 14:28-14:40";
+let T6 = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024"
+    | where Timestamp between (S .. E)
+    | summarize N = countif(isnotempty(SHA1)),
+        GP = countif(isnotempty(InitiatingProcessParentFileName)), Total = count()
+    | extend Detail = strcat("grandparent populated: ", GP, " of ", Total)
+    | extend Test = "T6 SHA1 populated rows"
+    | project N, Detail, Test;
+union T5, T6
+| project Test, N, Detail
+
+// -------------------------------------------------------------------------
+// A-26 · Control: errors on nb-db01 across the whole run (G5)
+// -------------------------------------------------------------------------
+Syslog
+| where RunId_CF == "is-214-20261024" and Computer =~ "nb-db01"
+| where TimeGenerated between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where SyslogMessage has_any ("ERROR", "FATAL", "denied", "permission")
+| summarize N = count(), First = min(TimeGenerated), Last = max(TimeGenerated),
+    Sample = make_set(substring(SyslogMessage, 0, 90), 4)
+
+// -------------------------------------------------------------------------
+// A-27 · Completion (duration) lines in the attacker session (G5)
+// -------------------------------------------------------------------------
+Syslog
+| where RunId_CF == "is-214-20261024" and Computer =~ "nb-db01"
+| where TimeGenerated between (datetime(2026-10-24T14:28:50Z) .. datetime(2026-10-24T14:36:00Z))
+| where SyslogMessage has_any ("duration:", "information_schema", "pg_stat_user_tables",
+    "user_accounts", "api_keys", "pg_roles", "TO STDOUT", "LIMIT 5000", "LIMIT 10000",
+    "2026-03-01")
+| extend Kind = iff(SyslogMessage has "duration:", "duration line", "statement line")
+| project TimeGenerated, Kind, SyslogMessage
+| sort by TimeGenerated asc
+
+// -------------------------------------------------------------------------
+// A-28 · D5 as a runnable rule: first-seen external destination per host after 24 hours of history (section 09)
+// -------------------------------------------------------------------------
+let DataStart = datetime(2026-10-22T14:14:00Z);
+let WarmUp = 24h;
+DeviceNetworkEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where not(ipv4_is_in_range(RemoteIP, "10.0.0.0/8"))
+| summarize FirstSeen = min(Timestamp), Conns = count(),
+    PIDs = make_set(InitiatingProcessId, 5) by DeviceName, RemoteIP
+| where FirstSeen > DataStart + WarmUp
+| sort by FirstSeen asc
+
+// -------------------------------------------------------------------------
+// A-29 · Noise twin: nightly pg_dump backups against the database sessions (section 07)
+// -------------------------------------------------------------------------
+let S = datetime(2026-10-20T00:00:00Z);
+let E = datetime(2026-10-26T00:00:00Z);
+let dumps = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+    | where DeviceName =~ "nb-db01" and ProcessCommandLine has "pg_dump"
+    | summarize Events = count(), First = min(Timestamp), Last = max(Timestamp)
+        by Source = "pg_dump process", Who = AccountName;
+let sessions = Syslog
+    | where RunId_CF == "is-214-20261024" and Computer =~ "nb-db01"
+    | where TimeGenerated between (S .. E)
+    | where SyslogMessage has "authorised"
+    | extend Who = extract(@"user=(\S+)", 1, SyslogMessage)
+    | summarize Events = count(), First = min(TimeGenerated), Last = max(TimeGenerated)
+        by Source = "db session", Who;
+let hosts = Syslog
+    | where RunId_CF == "is-214-20261024" and Computer =~ "nb-db01"
+    | where TimeGenerated between (S .. E)
+    | where SyslogMessage has "connection received"
+    | extend Who = extract(@"host=(\S+)", 1, SyslogMessage)
+    | summarize Events = count(), First = min(TimeGenerated), Last = max(TimeGenerated)
+        by Source = "db client host", Who;
+union dumps, sessions, hosts
+| sort by Source asc, Events desc
+
+// -------------------------------------------------------------------------
+// A-30 · Every package install in the run (F1, C2)
+// -------------------------------------------------------------------------
+PackageAudit_CL
+| where RunId == "is-214-20261024"
+| where TimeGenerated between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| project TimeGenerated, Computer, PackageName, PreviousVersion, Version, HashVerified, InstalledBy
+| sort by TimeGenerated asc
+
+// -------------------------------------------------------------------------
+// A-31 · Network activity of the backdoor process tree, whole run (section 08)
+// -------------------------------------------------------------------------
+let S = datetime(2026-10-20T00:00:00Z);
+let E = datetime(2026-10-26T00:00:00Z);
+let roots = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+    | where (DeviceName =~ "nb-cicd01" and ProcessId == 3021) or (DeviceName =~ "nb-app01"
+        and ProcessId in (3061, 3070))
+    | distinct DeviceName, ProcessId;
+let kids = DeviceProcessEvents_CL
+    | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+    | join kind=inner (roots | project DeviceName, InitiatingProcessId = ProcessId) on DeviceName,
+        InitiatingProcessId
+    | distinct DeviceName, ProcessId;
+let tree = union roots, kids | distinct DeviceName, ProcessId;
+DeviceNetworkEvents_CL
+| where RunId == "is-214-20261024" and Timestamp between (S .. E)
+| join kind=inner (tree | project DeviceName, InitiatingProcessId = ProcessId) on DeviceName,
+    InitiatingProcessId
+| summarize Conns = count(), First = min(Timestamp), Last = max(Timestamp),
+    Ports = make_set(RemotePort), PIDs = make_set(InitiatingProcessId) by DeviceName, RemoteIP
+| sort by First asc
+
+// -------------------------------------------------------------------------
+// A-32 · Persistence sweep, all hosts (section 08)
+// -------------------------------------------------------------------------
+DeviceProcessEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-24T14:15:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where ProcessCommandLine has_any ("crontab", "authorized_keys", ".bashrc", ".profile",
+    "rc.local", "useradd", "usermod", "passwd", "ssh-keygen", "systemctl enable", "/etc/systemd",
+    ".pth", "kubectl", ".kube")
+| project Timestamp, DeviceName, AccountName, ProcessId, InitiatingProcessId,
+    InitiatingProcessFileName, ProcessCommandLine
+| sort by Timestamp asc
+// Result: no rows, run 2026-11-25 UTC.
+
+// -------------------------------------------------------------------------
+// A-33 · SSH, Git, AWS and Docker use by the exposed accounts (section 08, R2)
+// -------------------------------------------------------------------------
+DeviceProcessEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-23T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where AccountName in~ ("runner", "app_svc")
+| where ProcessCommandLine has_any (".ssh", "id_rsa", "id_ed25519", "aws ", "docker login",
+    "docker push", "docker pull", "git push", "scp ", "ssh ")
+| extend Day = format_datetime(Timestamp, "MM-dd")
+| summarize N = count(), First = min(Timestamp), Last = max(Timestamp),
+    Cmds = make_set(ProcessCommandLine, 8) by Day, DeviceName, AccountName,
+    InitiatingProcessFileName
+| sort by DeviceName asc, Day asc
+
+// -------------------------------------------------------------------------
+// A-34 · Database writes and schema or permission changes after 14:20 (section 08)
+// -------------------------------------------------------------------------
+Syslog
+| where RunId_CF == "is-214-20261024" and Computer =~ "nb-db01"
+| where TimeGenerated between (datetime(2026-10-24T14:20:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where SyslogMessage has "statement:"
+| where SyslogMessage matches regex @"(?i)\b(insert|update|delete|drop|alter|create|grant|revoke|truncate)\b"
+| summarize N = count(), First = min(TimeGenerated), Last = max(TimeGenerated)
+    by Stmt = substring(SyslogMessage, 0, 120)
+| sort by First asc
+
+// -------------------------------------------------------------------------
+// A-35 · Alert records for the incident (G7)
+// -------------------------------------------------------------------------
+SecurityAlert
+| where TimeGenerated between (datetime(2026-10-24T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where Entities has_any ("nb-app01", "nb-cicd01", "nb-db01", "198.51.100.44", "litellm")
+    or Description has_any ("nb-app01", "litellm", "sysmon")
+| project TimeGenerated, AlertName, AlertSeverity, Description, Entities
+| sort by TimeGenerated asc
+// Result: no rows, run 2026-11-25 UTC.
+
+// -------------------------------------------------------------------------
+// A-36 · Cloud audit log identities and sources (G9)
+// -------------------------------------------------------------------------
+AWSCloudTrail_CL
+| where TimeGenerated between (datetime(2026-10-22T00:00:00Z) .. datetime(2026-10-25T00:00:00Z))
+| extend Phase = case(TimeGenerated < datetime(2026-10-24T00:00:00Z), strcat("baseline ",
+    format_datetime(TimeGenerated, "MM-dd")),
+                      TimeGenerated < datetime(2026-10-24T14:23:00Z), "10-24 pre-backdoor",
+                      "10-24 POST-backdoor")
+| summarize N = count(), First = min(TimeGenerated), Last = max(TimeGenerated),
+    IPs = make_set(SourceIpAddress, 10), Agents = make_set(UserAgent, 5),
+        Events = make_set(EventName, 10)
+    by Phase, UserIdentityArn, UserIdentityAccessKeyId
+| sort by Phase asc, First asc
+
+// -------------------------------------------------------------------------
+// A-37 · Registry log entries for NovaBridge (G9)
+// -------------------------------------------------------------------------
+ContainerRegistryLog_CL
+| where TimeGenerated between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where * has "novabridge" or * has "analytics-api" or * has "10.7.0."
+| summarize Rows = count(), First = min(TimeGenerated), Last = max(TimeGenerated)
+// Result: no rows, run 2026-11-25 UTC.
+
+// -------------------------------------------------------------------------
+// A-38 · Security scan results, whole run (C7)
+// -------------------------------------------------------------------------
+CICDPipeline_CL
+| where RunId == "is-214-20261024"
+| where TimeGenerated between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where StepName has_any ("scan", "security", "audit", "trivy", "bandit", "safety", "snyk", "lint")
+    or StepOutput has_any ("scan", "vulnerab", "trivy", "bandit", "safety", "snyk", "CVE")
+| summarize N = count(), First = min(TimeGenerated), Last = max(TimeGenerated),
+    Outputs = make_set(substring(StepOutput, 0, 150), 5) by JobName, StepName, JobStatus
+| sort by First asc
+
+// -------------------------------------------------------------------------
+// A-39 · Security scan and update job steps around the install (C7)
+// -------------------------------------------------------------------------
+CICDPipeline_CL
+| where RunId == "is-214-20261024"
+| where TimeGenerated between (datetime(2026-10-24T14:00:00Z) .. datetime(2026-10-24T14:40:00Z))
+| where JobName in~ ("security-scan", "pip-audit", "weekly-dependency-update")
+| project TimeGenerated, JobName, StepName, JobStatus, CommitSha, StepOutput
+| sort by TimeGenerated asc
+
+// -------------------------------------------------------------------------
+// A-40 · Logons from the install to the end of the data, by host and account (section 07)
+// -------------------------------------------------------------------------
+DeviceLogonEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-24T14:15:00Z) .. datetime(2026-10-26T00:00:00Z))
+| summarize N = count(), First = min(Timestamp), Last = max(Timestamp),
+    Sources = make_set(RemoteIP, 10), Acts = make_set(ActionType)
+    by DeviceName, AccountName
+| sort by First asc
+
+// -------------------------------------------------------------------------
+// A-41 · Logons by the deploy account or from the runner (G10)
+// -------------------------------------------------------------------------
+DeviceLogonEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where AccountName =~ "deploy" or RemoteIP == "10.7.0.10"
+| summarize N = count(), First = min(Timestamp), Last = max(Timestamp) by DeviceName, AccountName,
+    RemoteIP
+// Result: no rows, run 2026-11-27 UTC.
+
+// -------------------------------------------------------------------------
+// A-42 · First-seen logon source 10.7.0.194: the engineer's session and any network use of the address (section 07)
+// -------------------------------------------------------------------------
+let S = datetime(2026-10-24T14:30:00Z);
+let E = datetime(2026-10-24T14:50:00Z);
+union
+(DeviceProcessEvents_CL
+ | where RunId == "is-214-20261024" and DeviceName =~ "nb-app01" and Timestamp between (S .. E)
+ | where AccountName =~ "l.marchetti"
+ | project Timestamp, Src = "process", Detail = ProcessCommandLine),
+(DeviceLogonEvents_CL
+ | where RunId == "is-214-20261024" and Timestamp between (S .. E)
+ | where AccountName =~ "l.marchetti"
+ | project Timestamp, Src = strcat("logon ", DeviceName), Detail = strcat(RemoteIP, " ",
+     LogonType)),
+(DeviceNetworkEvents_CL
+ | where RunId == "is-214-20261024"
+ | where Timestamp between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+ | where RemoteIP == "10.7.0.194" or LocalIP == "10.7.0.194"
+ | summarize Timestamp = min(Timestamp), N = count() by DeviceName
+ | project Timestamp, Src = strcat("network ", DeviceName), Detail = strcat(N,
+     " connections with .194"))
+| sort by Timestamp asc
+
+// -------------------------------------------------------------------------
+// A-43 · Database connection sources and users after the credential reads (section 08)
+// -------------------------------------------------------------------------
+Syslog
+| where RunId_CF == "is-214-20261024" and Computer =~ "nb-db01"
+| where TimeGenerated between (datetime(2026-10-24T14:26:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where SyslogMessage has_any ("connection received", "connection authorized", "authorised")
+| extend Src = extract(@"host=(\S+)", 1, SyslogMessage), Usr = extract(@"user=(\S+)", 1,
+    SyslogMessage)
+| summarize N = count(), First = min(TimeGenerated), Last = max(TimeGenerated) by Src, Usr
+
+// -------------------------------------------------------------------------
+// A-44 · End of the attacker's database session (G5)
+// -------------------------------------------------------------------------
+Syslog
+| where RunId_CF == "is-214-20261024" and Computer =~ "nb-db01"
+| where TimeGenerated between (datetime(2026-10-24T14:28:00Z) .. datetime(2026-10-24T19:00:00Z))
+| where SyslogMessage has "disconnection" and SyslogMessage has "51200"
+| project TimeGenerated, SyslogMessage
+// Result: no rows, run 2026-11-27 UTC.
+
+// -------------------------------------------------------------------------
+// A-45 · Every process started by sysmon.py, whole run (section 08)
+// -------------------------------------------------------------------------
+DeviceProcessEvents_CL
+| where RunId == "is-214-20261024" and DeviceName =~ "nb-app01"
+| where Timestamp between (datetime(2026-10-24T14:28:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where InitiatingProcessId == 3070 or ProcessId == 3070 or ProcessCommandLine has_any ("sysmon",
+    "/tmp/.nb")
+| project Timestamp, ProcessId, InitiatingProcessId, FileName, ProcessCommandLine
+| sort by Timestamp asc
+
+// -------------------------------------------------------------------------
+// A-46 · NovaBridge entries in the remaining workspace tables (section 08)
+// -------------------------------------------------------------------------
+union withsource=T LLMAgentLogs_CL, PortalAccessLog_CL, DeviceEvents_CL, LinuxAudit_CL,
+    LinuxContainer_CL
+| where TimeGenerated between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where * has "novabridge" or * has "nb-app01" or * has "nb-cicd01" or * has "nb-db01"
+    or * has "10.7.0." or * has "198.51.100.44" or * has "litellm" or * has "app_svc"
+| summarize Rows = count(), First = min(TimeGenerated), Last = max(TimeGenerated) by T
+// Result: no rows, run 2026-11-27 UTC.
+
+// -------------------------------------------------------------------------
+// A-47 · Engineer logon sources first seen near the attack window, checked against Oct 22 and 23 (section 07)
+// -------------------------------------------------------------------------
+DeviceLogonEvents_CL
+| where RunId == "is-214-20261024"
+| where RemoteIP in ("10.7.0.101", "10.7.0.158", "10.7.0.160", "10.7.0.194", "10.7.0.199")
+| summarize N = count(), First = min(Timestamp), Last = max(Timestamp),
+    Accts = make_set(AccountName) by RemoteIP
+
+// -------------------------------------------------------------------------
+// A-48 · Secret names anywhere in the endpoint, pipeline and database logs (G2)
+// -------------------------------------------------------------------------
+search in (DeviceProcessEvents_CL, CICDPipeline_CL, Syslog, DeviceFileEvents_CL, DeviceNetworkEvents_CL)
+    "ENCRYPTION_KEY" or "OPENAI_API_KEY" or "ANTHROPIC_API_KEY" or "DATABASE_URL" or "API_KEY="
+| where TimeGenerated between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| summarize Rows = count(), First = min(TimeGenerated), Last = max(TimeGenerated) by $table
+// Result: no rows, run 2026-11-27 UTC.
+
+// -------------------------------------------------------------------------
+// A-49 · D4 production refinement: user-service files created anywhere in the run (section 09)
+// -------------------------------------------------------------------------
+DeviceFileEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where FolderPath has ".config/systemd/user"
+| summarize Hits = count(), First = min(Timestamp), Files = make_set(FileName),
+    By = make_set(InitiatingProcessFileName) by DeviceName
+
+// -------------------------------------------------------------------------
+// A-50 · D1 production refinement: .pth files with the setuptools allow-list applied (section 09)
+// -------------------------------------------------------------------------
+DeviceFileEvents_CL
+| where RunId == "is-214-20261024"
+| where Timestamp between (datetime(2026-10-20T00:00:00Z) .. datetime(2026-10-26T00:00:00Z))
+| where FileName endswith ".pth" and FolderPath has "site-packages"
+| where FileName !in~ ("distutils-precedence.pth", "easy-install.pth", "_virtualenv.pth")
+| summarize Hits = count(), Files = make_set(FileName) by DeviceName
+

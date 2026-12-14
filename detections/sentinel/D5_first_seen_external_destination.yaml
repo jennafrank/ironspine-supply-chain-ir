@@ -1,0 +1,97 @@
+id: 6c34ea08-f4bb-5b52-a33c-2816a35051fd
+name: IRONSPINE D5 - First-seen external destination for a host
+description: |
+  Detects a host connecting to an external address it has not contacted within the lookback
+  period. In Operation IRONSPINE first-seen time was the only discriminator available: the
+  attacker's address matched legitimate provider traffic on port, protocol, path and account, but
+  first appeared 87 seconds after the backdoor ran and only from backdoor process IDs. PARTIALLY
+  VALIDATED: the 24-hour warm-up version found 2 hits and 0 false positives on the incident data,
+  but the 7-day lookback used here is UNTESTED because the hunt had only about 2 days of history.
+  Pair with D2 or D3 before alerting, since provider rotation will fire this on its own.
+severity: Medium
+status: Available
+requiredDataConnectors:
+  - connectorId: CustomLogsAma
+    dataTypes:
+      - DeviceNetworkEvents_CL
+queryFrequency: PT1H
+queryPeriod: P7D
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Exfiltration
+  - CommandAndControl
+relevantTechniques:
+  - T1041
+query: |
+  // ===========================================================================
+  // D5 · First-seen external destination for a host
+  // ===========================================================================
+  // Operation IRONSPINE (PW-2026-IS01) · report section 09
+  // ATT&CK      : T1041 Exfiltration Over C2 Channel
+  // Severity    : Medium
+  // Source      : DeviceNetworkEvents_CL
+  // Threshold   : 1 new host-and-destination pair per host
+  // Hunt query  : A-28
+  // Status      : PARTIALLY VALIDATED. The rule as tested, with a 24-hour
+  //               warm-up, found 2 hits: 198.51.100[.]44 from nb-cicd01 at
+  //               14:24:16 and from nb-app01 at 14:26:50, 0 false positives.
+  //               The other 32 pairs all first appear on Oct 22, inside the
+  //               warm-up. BUT the hunt had only about 2 days of history, so the
+  //               7-day lookback written below is UNTESTED.
+  //
+  // First-seen time is what separates the attacker from the 13 legitimate
+  // provider addresses: those all predate the compromise and serve many worker
+  // PIDs, whereas this address first appears 87 seconds after the first backdoor
+  // run and only from backdoor PIDs. Port, protocol, path and account all match
+  // legitimate traffic, so first-seen is the only discriminator.
+  //
+  // PRODUCTION CHANGES vs the query as tested:
+  //   - the RunId == "is-214-20261024" hunt filter is REMOVED
+  //   - the fixed Oct 2026 time window is REMOVED
+  //   - the 24-hour warm-up becomes a 7-day lookback (UNTESTED: the hunt data
+  //     did not contain 7 days of history to validate it against)
+  //
+  // Pair this with D2 or D3 before alerting. On its own it will fire on
+  // legitimate provider rotation after the lookback expires.
+  //
+  // Table names are the hunt's own. See detections/README.md.
+  // ===========================================================================
+
+  let Lookback = 7d;      // history used to decide what counts as "already seen"
+  let Evaluate = 1h;      // the window this run of the rule evaluates
+  let AlreadySeen =
+      DeviceNetworkEvents_CL
+      | where Timestamp between (ago(Lookback) .. ago(Evaluate))
+      | where not(ipv4_is_in_range(RemoteIP, "10.0.0.0/8"))
+      | distinct DeviceName, RemoteIP;
+  DeviceNetworkEvents_CL
+  | where Timestamp > ago(Evaluate)
+  | where not(ipv4_is_in_range(RemoteIP, "10.0.0.0/8"))
+  // Estates that use the other RFC 1918 ranges, or that see the cloud metadata
+  // endpoint 169.254.169.254, should exclude them here too. The hunt estate used
+  // 10.0.0.0/8 only, so that is all this rule excludes as tested.
+  // | where not(ipv4_is_in_range(RemoteIP, "172.16.0.0/12"))
+  // | where not(ipv4_is_in_range(RemoteIP, "192.168.0.0/16"))
+  // | where not(ipv4_is_in_range(RemoteIP, "169.254.0.0/16"))
+  | join kind=leftanti AlreadySeen on DeviceName, RemoteIP
+  | summarize
+      FirstSeen = min(Timestamp),
+      Connections = count(),
+      RemotePorts = make_set(RemotePort, 5),
+      ProcessIds = make_set(InitiatingProcessId, 5),
+      Processes = make_set(InitiatingProcessFileName, 5),
+      Accounts = make_set(InitiatingProcessAccountName, 5)
+      by DeviceName, RemoteIP
+  | sort by FirstSeen asc
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: DeviceName
+  - entityType: IP
+    fieldMappings:
+      - identifier: Address
+        columnName: RemoteIP
+version: 1.0.0
+kind: Scheduled
