@@ -211,7 +211,7 @@ report.
 Jenna Frank · security operations and detection engineering, focused on
 Microsoft Sentinel, KQL and automating the boring half of incident response.
 
-[GitHub](https://github.com/JennaFrank) · [LinkedIn](https://www.linkedin.com/in/YOUR-LINKEDIN-HERE)
+[GitHub](https://github.com/JennaFrank) · [LinkedIn](https://www.linkedin.com/in/jenna-frank-cyber/)
 
 ---
 
