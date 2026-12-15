@@ -19,14 +19,24 @@
     built-in Syslog table, which is not a custom table and cannot be created
     here; it needs the Syslog or AMA connector configured on the workspace.
 
-    STATUS: not yet deployed to a live tenant. This script and the ARM template
-    it deploys have been validated offline only, by the checks in
-    .github/workflows/validate.yml. Run it with -WhatIf first.
+    STATUS: deployed to a live Sentinel workspace on 15 December 2026. The
+    template created all three custom tables and all six rules, with the rules
+    disabled. The tables are empty and no rule has fired in that workspace, so
+    this proves the deployment path, not the detection logic. Everything else
+    is offline validation, by the checks in .github/workflows/validate.yml.
+    Run it with -WhatIf first.
+
+    That deployment found a bug. The first run used alert-rule API version
+    2023-02-01, which accepts the subTechniques field and drops it with no
+    error, so the rules arrived without sub-techniques. The six alertRules
+    resources now use 2025-10-01-preview, which keeps them; redeploying with
+    -SkipTables is enough to apply the fix. The table resources stay on
+    2022-10-01.
 
     Before running, read detections/README.md. The rule queries reference the
     custom table names used during the hunt (DeviceProcessEvents_CL, Syslog and
-    others) and the indicator literals in them are defanged. Both need to be
-    adjusted for your environment.
+    others), which need to be adjusted for your environment. The six production
+    rules are behavioural and contain no indicator literals at all.
 
 .PARAMETER SubscriptionId
     The subscription holding the Log Analytics workspace.

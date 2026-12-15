@@ -154,8 +154,22 @@ It creates table schemas, not data: nothing lands in them without a data
 collection rule. D6 reads the built-in `Syslog` table, which cannot be created
 as a custom table and needs the Syslog or AMA connector.
 
-> **Neither has been deployed to a live tenant.** Both are validated offline
-> only. Run with `-WhatIf` first.
+> **Deployed to a live Sentinel workspace on 15 December 2026.** All three
+> custom tables and all six rules were created, with the rules **disabled**.
+> The tables are empty and no rule has fired in that workspace: this confirms
+> the template deploys and the rules are accepted by Sentinel, nothing more.
+> Run with `-WhatIf` first.
+>
+> That deployment found a bug. The first run used alert-rule API version
+> `2023-02-01`, which accepts a `subTechniques` field and silently drops it:
+> the deployment succeeded and the sub-techniques were simply absent from the
+> rules. Moving the six `alertRules` resources to `2025-10-01-preview` and
+> redeploying with `-SkipTables` fixed it, and D1 to D4 now show their
+> sub-techniques in Sentinel. D5 and D6 map to techniques with none.
+
+<p align="center">
+  <img src="assets/sentinel-rules-deployed.png" alt="Microsoft Sentinel Analytics blade listing the six IRONSPINE rules, D1 to D6, all with status Disabled and 0 active rules. The Sub techniques column shows T1059.006 for D2, T1546.018 for D1, T1036.0 plus one more for D4 and T1552.001 for D3, and is empty for D5 and D6." width="100%">
+</p>
 
 **CI** (`.github/workflows/validate.yml`) fails the build on:
 
