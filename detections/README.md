@@ -255,28 +255,10 @@ the table names and review each rule before it starts alerting. The script
 refuses to run if the workspace does not exist, and calls
 `Test-AzResourceGroupDeployment` before it deploys anything.
 
-> **Status: deployed to a live Sentinel workspace on 15 December 2026.** The
-> template created all three custom tables and all six rules, with the rules
-> **disabled**. The tables are empty and no rule has fired in that workspace,
-> so this establishes that the template deploys cleanly and Sentinel accepts
-> the rules: it is not a test of the detection logic, which remains validated
-> against the hunt data only. Run with `-WhatIf` first.
->
-> **The deployment found a bug worth repeating.** The first run used alert-rule
-> API version `2023-02-01`. That version accepts the `subTechniques` field and
-> discards it without any error: the deployment reported success and the rules
-> arrived in Sentinel with their techniques but no sub-techniques. Changing the
-> six `alertRules` resources to `2025-10-01-preview` and redeploying with
-> `-SkipTables` fixed it, and D1 to D4 now populate the portal's **Sub
-> techniques** column: T1546.018 for D1, T1059.006 for D2, T1552.001 for D3,
-> and T1036.005 with T1543.002 for D4. D5 (T1041) and D6 (T1213, T1087) carry
-> no sub-techniques by design. The table resources stay on `2022-10-01`.
->
-> Everything else is still offline validation, by the checks in
-> [`.github/workflows/validate.yml`](../.github/workflows/validate.yml): JSON and
-> YAML structure, required Sentinel rule fields, ATT&CK id format, PowerShell
-> parsing, no hardcoded identifiers, and no `RunId` filter left in a production
-> query.
+> **Deployed to Microsoft Sentinel, December 2026.** Rules ship disabled.
+> Alert rules use API version `2025-10-01-preview` because `2023-02-01`
+> dropped the ATT&CK sub-techniques on deployment. Tables are created empty;
+> connect a data source and tune before enabling. Run with `-WhatIf` first.
 
 ## Entity mappings
 
