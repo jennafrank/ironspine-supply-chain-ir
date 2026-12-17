@@ -10,7 +10,12 @@
 }
 .btn { border-color: rgba(227, 163, 59, 0.7); }
 .btn:hover { border-color: #e3a33b; background-color: rgba(227, 163, 59, 0.15); }
-.main-content h2 { color: #8a6314; }
+.main-content h1,
+.main-content h2,
+.main-content h3,
+.main-content h4,
+.main-content h5,
+.main-content h6 { color: #8a6314; }
 .main-content a { color: #a8761a; }
 .main-content table th { background-color: #faf3e4; }
 
