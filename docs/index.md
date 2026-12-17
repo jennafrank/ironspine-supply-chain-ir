@@ -103,6 +103,12 @@ The repository ships an ARM template and a PowerShell deployment script. All six
 
 ---
 
+## How I used AI
+
+Claude (Anthropic) was my hunt partner. It helped build and run queries, captured screenshots and drafted text. I set the leads, chose each pivot and each alternative to test, and checked every result against the report. The full declaration is in the [README](https://github.com/jennafrank/ironspine-supply-chain-ir#placement-and-ai-use).
+
+---
+
 ## Read more
 
 - [Full incident response report (PDF)](https://github.com/jennafrank/ironspine-supply-chain-ir/blob/main/report/IRONSPINE_IR_Report_JennaFrank_v2.7_TLP-CLEAR.pdf) · 42 pages, NIST SP 800-61r3 and SANS PICERL
