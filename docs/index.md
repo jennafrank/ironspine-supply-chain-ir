@@ -84,7 +84,7 @@ D6 misses the plain `SELECT * ... LIMIT` reads, which were 6 of the 12 attacker 
 
 ### Deployed, and shipped disabled
 
-The repository ships an ARM template and a PowerShell deployment script. It was deployed to a Microsoft Sentinel workspace in December 2026. The rules ship **disabled**, the tables are created empty, and the deployment found a real bug: API version `2023-02-01` accepts the `subTechniques` field and silently drops it, so the alert rules now use `2025-10-01-preview`.
+The repository ships an ARM template and a PowerShell deployment script. All six rules were deployed to a **lab** Microsoft Sentinel workspace in December 2026. **They ship disabled on purpose:** the template creates the tables empty, so a data source has to be connected and the rules tuned to your own environment before any of them should be enabled. The deployment also found a real bug: API version `2023-02-01` accepts the `subTechniques` field and silently drops it, so the alert rules now use `2025-10-01-preview`.
 
 ![Microsoft Sentinel Analytics blade listing the six IRONSPINE rules, D1 to D6, all with status Disabled and 0 active rules. The Sub techniques column shows T1059.006 for D2, T1546.018 for D1, T1036.0 plus one more for D4 and T1552.001 for D3, and is empty for D5 and D6.](assets/sentinel-rules-deployed.png)
 
