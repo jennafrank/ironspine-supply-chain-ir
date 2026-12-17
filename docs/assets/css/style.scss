@@ -1,0 +1,22 @@
+---
+---
+
+@import "{{ site.theme }}";
+
+/* IRONSPINE gold, matching the repository's banner and badges */
+.page-header {
+  background-color: #1a1a1a;
+  background-image: linear-gradient(120deg, #1a1a1a, #e3a33b);
+}
+.btn { border-color: rgba(227, 163, 59, 0.7); }
+.btn:hover { border-color: #e3a33b; background-color: rgba(227, 163, 59, 0.15); }
+.main-content h2 { color: #8a6314; }
+.main-content a { color: #a8761a; }
+.main-content table th { background-color: #faf3e4; }
+
+/* Phones: let wide tables scroll instead of overflowing, and keep images fluid */
+.main-content img { max-width: 100%; height: auto; }
+.main-content table { display: block; overflow-x: auto; width: 100%; }
+@media screen and (max-width: 42em) {
+  .main-content table { font-size: 0.85rem; }
+}
